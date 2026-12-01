@@ -11,6 +11,6 @@ import java.util.UUID;
 public interface WalletTransactionRepository extends JpaRepository<WalletTransaction, UUID> {
 
     Optional<WalletTransaction> findByReference(String reference);
-
     Page<WalletTransaction> findAllById(UUID walletId, Pageable pageable);
+    boolean existsByReference(String reference);
 }

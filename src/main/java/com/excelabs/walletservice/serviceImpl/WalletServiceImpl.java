@@ -1,8 +1,13 @@
 package com.excelabs.walletservice.serviceImpl;
 
 import com.excelabs.walletservice.entity.Wallet;
+import com.excelabs.walletservice.entity.WalletLedger;
 import com.excelabs.walletservice.entity.WalletTransaction;
+import com.excelabs.walletservice.enums.EntryType;
+import com.excelabs.walletservice.enums.TransactionStatus;
+import com.excelabs.walletservice.enums.TransactionType;
 import com.excelabs.walletservice.enums.WalletStatus;
+import com.excelabs.walletservice.exception.DuplicateTransactionException;
 import com.excelabs.walletservice.exception.WalletAlreadyExistsException;
 import com.excelabs.walletservice.exception.WalletNotFoundException;
 import com.excelabs.walletservice.exception.WalletTransactionNotFoundException;
@@ -11,6 +16,7 @@ import com.excelabs.walletservice.payloads.request.CreditWalletRequest;
 import com.excelabs.walletservice.payloads.request.WalletTransferRequest;
 import com.excelabs.walletservice.payloads.response.WalletResponse;
 import com.excelabs.walletservice.payloads.response.WalletTransactionResponse;
+import com.excelabs.walletservice.repository.WalletLedgerRepository;
 import com.excelabs.walletservice.repository.WalletRepository;
 import com.excelabs.walletservice.repository.WalletTransactionRepository;
 import com.excelabs.walletservice.service.WalletService;
@@ -19,6 +25,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
+import org.springframework.util.ObjectUtils;
 
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
@@ -34,6 +41,9 @@ public class WalletServiceImpl implements WalletService {
 
     @Autowired
     WalletTransactionRepository walletTransactionRepository;
+
+    @Autowired
+    WalletLedgerRepository walletLedgerRepository;
 
     @Override
     @Transactional
@@ -88,14 +98,78 @@ public class WalletServiceImpl implements WalletService {
     }
 
     @Override
+    @Transactional
     public WalletTransactionResponse creditWallet(CreditWalletRequest request) {
         /* Check for idempotencyKey
          * validate the request
          *
          *  */
 
+        // 1. Validate amount
+        if (request.getAmount() == null || request.getAmount().compareTo(BigDecimal.ZERO) <= 0) {
+            throw new IllegalArgumentException("Credit amount must be greater than zero");
+        }
 
-        return null;
+        // 2. Validate reference
+        if (ObjectUtils.isEmpty(request.getReference())) {
+            throw new IllegalArgumentException("Transaction reference is required");
+        }
+
+        // 3. Retrieve wallet with a database lock
+        Wallet wallet = walletRepository.findByIdForUpdate(request.getWalletId())
+                .orElseThrow(() -> new WalletNotFoundException(
+                        "Wallet not found: " + request.getWalletId()
+                ));
+
+        // 4. Validate wallet status
+        if (wallet.getStatus() != WalletStatus.ACTIVE) {
+            throw new IllegalStateException("Wallet is not active");
+        }
+
+        // 5. Prevent duplicate transactions
+        if (walletTransactionRepository.existsByReference(request.getReference())) {
+            throw new DuplicateTransactionException(
+                    "Transaction reference already exists: " + request.getReference());
+        }
+
+        // 6. Update wallet balance
+        BigDecimal newBalance = wallet.getBalance().add(request.getAmount());
+
+        wallet.setBalance(newBalance);
+        wallet.setUpdatedAt(OffsetDateTime.now());
+
+        walletRepository.save(wallet);
+
+        // 7. Create wallet transaction
+        WalletTransaction transaction = new WalletTransaction();
+
+        transaction.setReference(request.getReference());
+        transaction.setDestinationWallet(wallet);
+        transaction.setAmount(request.getAmount());
+        transaction.setCurrency(wallet.getCurrency());
+        transaction.setType(TransactionType.FUNDING);
+        transaction.setStatus(TransactionStatus.SUCCESSFUL);
+        transaction.setDescription(request.getDescription());
+        transaction.setCreatedAt(OffsetDateTime.now());
+
+        WalletTransaction savedTransaction =
+                walletTransactionRepository.save(transaction);
+
+        // 8. Create ledger entry
+        WalletLedger ledger = new WalletLedger();
+
+        ledger.setWallet(wallet);
+        ledger.setTransaction(savedTransaction);
+        ledger.setEntryType(EntryType.CREDIT);
+        ledger.setAmount(request.getAmount());
+        ledger.setCurrency(wallet.getCurrency());
+        ledger.setBalanceAfter(newBalance);
+        ledger.setCreatedAt(OffsetDateTime.now());
+
+        walletLedgerRepository.save(ledger);
+
+        // 9. Return response
+        return WalletTransactionResponse.fromEntity(savedTransaction);
     }
 
     @Override
