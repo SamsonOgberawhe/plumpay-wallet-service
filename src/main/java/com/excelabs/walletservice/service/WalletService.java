@@ -1,6 +1,7 @@
 package com.excelabs.walletservice.service;
 
 import com.excelabs.walletservice.payloads.request.CreateWalletRequest;
+import com.excelabs.walletservice.payloads.request.CreditWalletRequest;
 import com.excelabs.walletservice.payloads.request.WalletTransferRequest;
 import com.excelabs.walletservice.payloads.response.WalletResponse;
 import com.excelabs.walletservice.payloads.response.WalletTransactionResponse;
@@ -31,12 +32,7 @@ public interface WalletService {
     );
 
     // Wallet funding
-    WalletTransactionResponse creditWallet(
-            UUID walletId,
-            BigDecimal amount,
-            String reference,
-            String description
-    );
+    WalletTransactionResponse creditWallet(CreditWalletRequest creditWalletRequest);
 
     // Wallet debit
     WalletTransactionResponse debitWallet(
